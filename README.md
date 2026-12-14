@@ -3,6 +3,8 @@
 正規表現で入力を拾い、台本どおりに返事をする小さなチャットボットです。
 フレームワークもビルドも不要。`docs/index.html` をブラウザで開くだけで動きます。
 
+🌸 **[クララと話す](https://prettycure-tya.github.io/eliza/)**（元のイライザは [eliza.html](https://prettycure-tya.github.io/eliza/eliza.html)）
+
 ## ファイル構成
 
 `docs/index.html` **1枚だけ**です。中は3つの `<script>` に分かれています。
