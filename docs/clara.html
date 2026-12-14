@@ -21,8 +21,13 @@ button.pri{background:var(--accent);color:#fff;border-color:var(--accent);font-w
 .msg.bot{align-self:flex-start;background:#fff;border:1px solid var(--line)}
 .msg.me{align-self:flex-end;background:var(--me);border:1px solid var(--meline)}
 .msg .who{display:block;font-size:11px;color:var(--muted)}
+/* 「入力中…」の点々 */
+.dots span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:var(--accent);opacity:.3;animation:blink 1s infinite}
+.dots span:nth-child(2){animation-delay:.2s}
+.dots span:nth-child(3){animation-delay:.4s}
+@keyframes blink{50%{opacity:1}}
 .form{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}
-.form input{flex:1;font:inherit;font-size:14px;padding:8px 10px;border:2px solid var(--line);border-radius:6px}
+.form input{flex:1;min-width:0;font:inherit;font-size:14px;padding:8px 10px;border:2px solid var(--line);border-radius:6px}
 .form input:focus{outline:none;border-color:var(--accent)}
 </style>
 </head>
@@ -41,107 +46,224 @@ button.pri{background:var(--accent);color:#fff;border-color:var(--accent);font-w
 <!-- 以下は上から順に：①台本 → ②対話エンジン → ③画面 -->
 <script>
 // ============================================================
-//  台本（ここを書き換えて、自分だけのイライザを作ろう）
+//  台本（ここを書き換えて、自分だけのクララを作ろう）
 // ============================================================
-//  rules      : 規則のリスト。入力が pattern に当てはまると reply を返す
-//    name     : 規則の名前（自分用のメモ。画面には出ない）
-//    priority : 優先度。複数の規則が当てはまったら、数字が大きいものが勝つ
-//    pattern  : 正規表現。例  /(?:不安|心配)/
-//               丸括弧 ( ) で囲んだ部分は reply の {0} に入る
-//               例  /(.+)が好き/  →  reply 'どうして{0}が好きなんですか？'
-//    reply    : 返事。文字列、または ['返事A', '返事B'] のように並べると順番に使う
-//  fallbacks  : どの規則にも当てはまらないときの返事（順番に使う）
+//  rules       : 規則のリスト。入力が pattern に当てはまると reply を返す
+//    name      : 規則の名前（自分用のメモ。画面には出ない）
+//    priority  : 優先度。複数の規則が当てはまったら、数字が大きいものが勝つ
+//    pattern   : 正規表現。丸括弧 ( ) の1つ目は {0}、2つ目は {1} に入る
+//                「私」「僕」などは自動で「あなた」に入れ替わる（reflection）
+//    reply     : 返事。['返事A', '返事B'] と並べると、その中からランダムに選ぶ
+//                関数 (m, vars) => '...' にすると、計算した返事も返せる
+//    remember  : （省略可）あとで話題が途切れたときに持ち出す一言
+//    save      : （省略可）{0} を覚える名前。'name' なら {name} で呼べる
+//  特別な差し込み : {name} → 教えてもらった名前＋さん（まだなら「あなた」）
+//  fallbacks   : どの規則にも当てはまらないときの返事（ランダム）
 // ============================================================
 
 const SCRIPT = {
-  name: 'クララ',                     // 吹き出しに出るボットの名前
+  botName: 'クララ',
   title: 'クララ ― イライザ風対話システム',
-  greeting: 'こんにちは！在校生のクララです。気になることがあれば、何でも話しかけてください。',
-  placeholder: '話しかけてみましょう（例：数学が苦手です）',
+  placeholder: '話しかけてみよう（例：今日ちょっと疲れた）',
+
+  // 時間帯であいさつを変える
+  greeting: () => {
+    const h = new Date().getHours();
+    const hello = h < 10 ? 'おはよう' : h < 18 ? 'こんにちは' : 'こんばんは';
+    return `${hello}！クララだよ。大学3年生で、桜といちごのタルトが好き。\nなんでも気軽に話しかけてね。よかったら、名前も教えて？`;
+  },
 
   rules: [
-    { name: '気持ち', priority: 8, pattern: /(?:不安|心配|ついていけ|自信がな|やっていけ)/,
-      reply: 'その気持ち、すごくわかります。私も入学前は同じでした。どんなところが一番不安ですか？' },
-    { name: '気持ち', priority: 7, pattern: /(?:迷って|迷う|悩んで|悩む|決められ)/,
-      reply: '迷いますよね。ほかの学科と比べて迷っていますか？それとも、ほかの大学と？' },
-    { name: '気持ち', priority: 6, pattern: /[^、。はがもを]+(?:が|は)(?:好き|得意)/,
-      reply: '好きなことがあるのはいいですね！それはこの学科でも活かせると思いますよ。どんなところが好きですか？' },
-    { name: '気持ち', priority: 6, pattern: /[^、。はがもを]+(?:が|は|も)(?:苦手|嫌い|できない)/,
-      reply: '苦手なんですね。入学してから困らないか、気になっていますか？' },
-    { name: '気持ち', priority: 4, pattern: /[^、。はがもを]+(?:は|って|が)(?:難しい|むずかしい|大変|きつい)/,
-      reply: '正直、最初は大変でした。でも友達と教え合ってなんとかなりましたよ。何か心配なことがありますか？' },
-    { name: '気持ち', priority: 6, pattern: /(?:夢|目標|なりたい)(?:は|が)?(.*)/,
-      reply: 'いいですね！その目標、ぜひ聞かせてください。どうしてそう思うようになったんですか？' },
-    { name: '気持ち', priority: 2, pattern: /(?:私|わたし|僕|ぼく|俺)の(.+)/,
-      reply: 'そうなんですね。そのこと、もう少し教えてもらえますか？' },
-    { name: '学科・勉強', priority: 7, pattern: /(?:未経験|初心者|やったことな|やったことがな|経験がな|触ったことな|触ったことがな)/,
-      reply: '大丈夫です！私の学年も半分くらいは未経験でした。1年生の授業は基礎からなので安心してください。今は何か触っていますか？' },
-    { name: '学科・勉強', priority: 6, pattern: /(?:数学|数Ⅲ|数III|数3|微分|積分|線形代数|統計)/,
-      reply: '数学は正直けっこう使います。でも1年生で高校の復習から入るので、苦手でもなんとかなりましたよ。数学は好きですか？' },
-    { name: '学科・勉強', priority: 6, pattern: /(?:プログラミング|プログラム|コード|Python|パイソン|Java|C言語)/,
-      reply: '1年生ではPythonから始めました。最初は簡単なゲームを作ったりして、けっこう楽しかったです。プログラミングに興味がありますか？' },
-    { name: '学科・勉強', priority: 6, pattern: /(?:AI|人工知能|機械学習|ChatGPT|生成AI|データサイエンス)/,
-      reply: 'AIの授業は3年生から本格的になります。私も今ちょうど機械学習の授業を取っていますよ。AIのどんなところに興味がありますか？' },
-    { name: '学科・勉強', priority: 4, pattern: /(?:授業|講義|カリキュラム|勉強|学べ|学ぶ|習う)/,
-      reply: '1年生は基礎の授業が中心で、2年生から実験や演習が増えます。特に気になる分野はありますか？' },
-    { name: '学科・勉強', priority: 5, pattern: /(?:好きな|面白い|おもしろい|楽しい)(?:授業|講義|科目)/,
-      reply: '私が一番好きなのは、チームでアプリを作る演習です。自分たちで作ったものが動くとうれしいですよ。どんな授業だったら楽しそうですか？' },
-    { name: '学科・勉強', priority: 5, pattern: /(?:課題|レポート|宿題|提出)/,
-      reply: '課題は週に2〜3個くらいです。忙しい週もありますが、友達と図書館で一緒にやると乗り切れます。課題の量が気になりますか？' },
-    { name: '学科・勉強', priority: 5, pattern: /(?:テスト|試験|単位|留年|成績|GPA)/,
-      reply: 'テストは学期末にまとめてある授業が多いです。毎回出席して課題を出していれば、単位はちゃんと取れますよ。テスト勉強は得意な方ですか？' },
-    { name: '学科・勉強', priority: 5, pattern: /(?:研究室|ゼミ|卒研|卒業研究|卒論|研究)/,
-      reply: '研究室は3年生の後半に決まります。私は今ちょうど、どこにしようか迷っているところです。どんな研究に興味がありますか？' },
-    { name: '学科・勉強', priority: 6, pattern: /(?:パソコン|PC|ノートPC|Mac|マック|Windows)/,
-      reply: '入学時にノートパソコンを用意します。スペックの目安は入学前に案内がありますよ。今、自分のパソコンは持っていますか？' },
-    { name: '学科・勉強', priority: 5, pattern: /(?:資格|検定|基本情報|ITパスポート)/,
-      reply: '基本情報技術者試験を受ける人が多いです。私は2年生のときに取りました。何か資格を取りたいと思っていますか？' },
-    { name: '学科・勉強', priority: 5, pattern: /(?:違い|違う|比べ|ほかの学科|他の学科|どっちが)/,
-      reply: 'ほかの学科と比べると、この学科はソフトウェアとデータに強いのが特徴だと思います。ほかにどこの学科と迷っていますか？' },
-    { name: '学科・勉強', priority: 7, pattern: /(?:なんで|なぜ|どうして).*(?:選|決め|入っ|来)/,
-      reply: '私は高校のときにゲームを作ってみたくて、プログラミングを本格的に学べるところを探していました。あなたは、どうしてこの学科が気になったんですか？' },
-    { name: '進路', priority: 6, pattern: /(?:就職|就活|仕事|企業|進路|将来|エンジニア)/,
-      reply: '先輩たちは、IT企業のエンジニアや、メーカー、公務員などいろいろな道に進んでいます。将来やってみたい仕事はありますか？' },
-    { name: '進路', priority: 6, pattern: /(?:大学院|院進|修士|進学)/,
-      reply: '研究を続けたい人は大学院に進みます。私の研究室の先輩も何人か進学していますよ。大学院にも興味がありますか？' },
-    { name: '入試・お金', priority: 6, pattern: /(?:入試|受験|推薦|面接|共通テスト|総合型|AO|過去問|倍率)/,
-      reply: '入試の詳しいことは、入試相談ブースで教えてもらえます。私の体験談でよければ話せますよ。どの入試方式を考えていますか？' },
-    { name: '入試・お金', priority: 8, pattern: /(?:学費|授業料|奨学金|お金|費用|入学金)/,
-      reply: 'お金のことは大事なので、正確な情報を入試課のブースで聞いてみてください。奨学金を使っている友達もけっこういますよ。' },
-    { name: '大学生活', priority: 5, pattern: /(?:サークル|部活|クラブ)/,
-      reply: '私はプログラミングサークルとフットサルサークルに入っています。サークルは数がたくさんあって、選ぶのが楽しいですよ。高校では何部ですか？' },
-    { name: '大学生活', priority: 5, pattern: /(?:バイト|アルバイト)/,
-      reply: '私は週2回、塾の講師のバイトをしています。授業との両立はできていますよ。バイトでやってみたい仕事はありますか？' },
-    { name: '大学生活', priority: 5, pattern: /(?:一人暮らし|下宿|寮|通学|実家|電車|通う)/,
-      reply: '私は実家から電車で1時間かけて通っています。一人暮らしの友達も多いですよ。通学か一人暮らしか、どちらを考えていますか？' },
-    { name: '大学生活', priority: 5, pattern: /(?:友達|友人|人間関係|仲間|知り合い)/,
-      reply: '入学してすぐのオリエンテーションや、1年生のグループ演習で自然と友達ができました。人見知りする方ですか？' },
-    { name: '大学生活', priority: 5, pattern: /(?:時間割|一日|1日|何時|朝|空きコマ|全休)/,
-      reply: '私の場合、だいたい9時から授業で、16時ごろに終わる日が多いです。空きコマは図書館で課題をしています。高校とは時間の使い方がだいぶ違いますよ。' },
-    { name: '大学生活', priority: 4, pattern: /(?:学食|食堂|ランチ|キャンパス|施設|図書館|カフェ)/,
-      reply: '学食のおすすめはカレーです！安くて量も多いですよ。今日はもう学食に行ってみましたか？' },
-    { name: '大学生活', priority: 5, pattern: /(?:女子|男子|男女比|女の子|男の子)/,
-      reply: '情報系なので男子の方が多いですが、女子も増えてきていて、私の学年は2割くらいです。そこは気になりますか？' },
-    { name: '大学生活', priority: 3, pattern: /(?:夏休み|春休み|冬休み|休み|長期休暇)/,
-      reply: '夏休みと春休みはそれぞれ2か月くらいあります。私はインターンや旅行に使いました。長い休みがあったら何をしたいですか？' },
-    { name: '大学生活', priority: 3, pattern: /(?:大学生活|大学って|どんな感じ|楽しい|楽しかった)/,
-      reply: '大学生活は楽しいですよ！自分で時間割を組めるので、自由なぶん自分次第なところもあります。大学で一番楽しみにしていることは何ですか？' },
-    { name: '大学生活', priority: 4, pattern: /(?:何年生|学年|どこ出身|出身)/,
-      reply: '私は3年生です。今は研究室選びの時期で、ちょっとそわそわしています。あなたは今、高校何年生ですか？' },
-    { name: '会話', priority: 2, pattern: /(?:こんにちは|こんばんは|はじめまして|おはよう|よろしく)/,
-      reply: 'こんにちは！来てくれてありがとうございます。学科のことと大学生活のこと、どちらから聞きたいですか？' },
-    { name: '会話', priority: 3, pattern: /(?:ありがとう|参考になり|助かり)/,
-      reply: 'どういたしまして！ほかに聞きたいことはありますか？' },
-    { name: '会話', priority: 4, pattern: /(?:さようなら|失礼します|また来ます|バイバイ|では)/,
-      reply: '今日は来てくれてありがとうございました！春にキャンパスで会えるのを楽しみにしています。' },
-    { name: '会話', priority: 1, pattern: /[?？]|(?:ですか|ますか)$/,
-      reply: 'いい質問ですね。もう少し具体的に聞いてもいいですか？' },
+    // ---------- 大事な話（いちばん優先） ----------
+    { name: 'つらすぎる気持ち', priority: 10,
+      pattern: /(?:死にたい|しにたい|消えたい|きえたい|自殺|いなくなりたい|生きてる意味)/,
+      reply: 'そんなふうに思うくらい、つらいんだね。話してくれてありがとう。私はチャットボットだから、ちゃんと支えてあげられないのがくやしいんだけど……身近な信頼できる人や、#いのちSOS（0120-061-338）みたいな相談窓口に、今の気持ちを話してみてほしいな。' },
+
+    // ---------- 名前 ----------
+    { name: '自分の名前を聞かれた', priority: 10,
+      pattern: /(?:私|わたし|僕|ぼく|俺|おれ)の名前(?:は|って)?(?:何|なに|わかる|覚えて|知って)/,
+      reply: (m, vars) => vars.name
+        ? `${vars.name}さんでしょ？ちゃんと覚えてるよ！`
+        : 'まだ教えてもらってないよ〜。なんて呼べばいい？' },
+    { name: '名前を教えてもらう', priority: 9,
+      pattern: /(?:名前は|なまえは)\s*([^、。!?\s]{1,12}?)(?:です|だよ|だ|っていいます|って言います|といいます|と申します)?(?:[。!]|$)/,
+      save: 'name',
+      reply: ['{0}さんっていうんだね！よろしくね、{0}さん。', '{0}さん、すてきな名前！覚えておくね。今日はどんな一日だった？'] },
+    { name: '名前を教えてもらう', priority: 9,
+      pattern: /([^、。!?\s]{1,12}?)(?:って呼んで|と呼んで|っていいます|って言います|といいます|と申します)/,
+      save: 'name',
+      reply: ['じゃあ{0}さんって呼ぶね！よろしく！', '{0}さん、よろしくね。私のことはクララって呼んでね。'] },
+    { name: 'クララについて', priority: 8,
+      pattern: /(?:あなた|君|きみ|お前|クララ)(?:の名前|は誰|はだれ|って誰|ってだれ|は何者|ってなに)|自己紹介/,
+      reply: 'クララだよ！大学3年生で、情報系の学科に通ってるの。好きなものは桜と、いちごのタルトと、ねこ。{name}のことも教えてほしいな。' },
+
+    // ---------- 時間・日付 ----------
+    { name: '時刻', priority: 8, pattern: /何時/,
+      reply: () => { const d = new Date(); return `今は${d.getHours()}時${d.getMinutes()}分だよ。`; } },
+    { name: '曜日', priority: 8, pattern: /何曜/,
+      reply: () => `今日は${'日月火水木金土'[new Date().getDay()]}曜日だよ。` },
+    { name: '日付', priority: 8, pattern: /何日|何月|日付/,
+      reply: () => { const d = new Date(); return `今日は${d.getMonth() + 1}月${d.getDate()}日だよ。何か予定あるの？`; } },
+
+    // ---------- クララへの質問 ----------
+    { name: 'クララの好きなもの', priority: 7,
+      pattern: /(?:何|なに|どんな.*)が好き|好きな(.{1,8}?)(?:は|って|を)(?:何|なに|教えて|ある)/,
+      reply: (m) => {
+        const t = m[0];
+        if (/食べ|料理|ご飯|ごはん|お菓子|スイーツ/.test(t)) return 'いちごのタルト！あと、学食のカレーも好き。{name}は？';
+        if (/季節/.test(t)) return '春！桜が咲くとそれだけでうれしくなるの。{name}はどの季節が好き？';
+        if (/色/.test(t)) return 'もちろん桜色！やさしい感じがして好きなんだ。';
+        if (/動物/.test(t)) return 'ねこ！見かけるとつい目で追っちゃう。{name}は動物好き？';
+        if (/ゲーム/.test(t)) return 'のんびり遊べるゲームが好き。島や町をつくるやつとか。{name}はどんなゲームする？';
+        if (/音楽|曲|歌/.test(t)) return '作業中はゆったりしたインストの曲を聴いてることが多いかな。{name}は？';
+        return '桜と、いちごのタルトと、ねこ！{name}の好きなものも聞きたいな。';
+      } },
+    { name: 'クララの調子', priority: 6,
+      pattern: /(?:元気|調子)(?:\?|？|ですか|かな|は|どう)/,
+      reply: ['元気だよ！話しかけてくれてうれしい。{name}は元気？', 'うん、元気！{name}はどう？'] },
+
+    // ---------- あいさつ ----------
+    { name: 'おはよう', priority: 5, pattern: /おはよ/,
+      reply: ['おはよう！ちゃんと眠れた？', 'おはよう〜。朝ごはんは食べた？'] },
+    { name: 'こんにちは', priority: 5, pattern: /こんにちは|こんちは|やあ|ハロー|ハロ-|^hi|^hello/i,
+      reply: ['こんにちは！今日はどんな一日？', 'やっほー！何してたの？'] },
+    { name: 'こんばんは', priority: 5, pattern: /こんばんは|こんばんわ/,
+      reply: ['こんばんは！今日もおつかれさま。', 'こんばんは〜。夜ごはんはもう食べた？'] },
+    { name: 'はじめまして', priority: 5, pattern: /はじめまして|初めまして|よろしく/,
+      reply: 'よろしくね！クララだよ。{name}のこと、なんて呼んだらいい？' },
+    { name: 'おやすみ', priority: 6, pattern: /おやすみ|寝るね|寝ます/,
+      reply: ['おやすみ〜。いい夢見てね！', 'おやすみなさい。今日も話してくれてありがとう！'] },
+    { name: 'ただいま', priority: 6, pattern: /ただいま/,
+      reply: ['おかえり！今日はどうだった？', 'おかえりなさい〜。ゆっくり休んでね。'] },
+    { name: 'いってきます', priority: 6, pattern: /行ってきます|いってきます/,
+      reply: 'いってらっしゃい！気をつけてね。' },
+    { name: 'ありがとう', priority: 5, pattern: /ありがと|サンキュ|助かった/,
+      reply: ['どういたしまして！', 'えへへ、どういたしまして。ほかにも話そ？'] },
+    { name: 'ごめん', priority: 5, pattern: /ごめん|すみません|すいません/,
+      reply: ['ぜんぜん気にしないで！', '大丈夫だよ〜。'] },
+    { name: 'またね', priority: 6, pattern: /バイバイ|ばいばい|またね|じゃあね|さようなら|さよなら/,
+      reply: ['またね！いつでも話しかけてね。', 'バイバイ！話せて楽しかった〜。'] },
+
+    // ---------- 気分 ----------
+    { name: '疲れた', priority: 7, pattern: /疲れ|つかれ|しんど|だるい/,
+      reply: ['おつかれさま。今日は何があったの？', 'がんばったんだね。甘いものでも食べてひと休みしよ？', 'それは疲れるよね……。今日は早めに寝られそう？'] },
+    { name: '眠い', priority: 7, pattern: /眠い|ねむい|眠た|ねむた|寝不足/,
+      reply: ['眠いよね〜。昨日は何時に寝たの？', '少しだけでも寝ちゃうのもありだよ。'] },
+    { name: '暇', priority: 7, pattern: /暇|ひま|退屈|たいくつ/,
+      reply: ['ひまなんだ！じゃあ私とおしゃべりしよ。最近ハマってることある？', 'ひまなときって何して過ごすことが多い？'] },
+    { name: 'うれしい', priority: 7, pattern: /嬉し|うれし|楽しかった|たのしかった|最高|やった/,
+      reply: ['いいね！何があったの？聞きたい！', 'わあ、私までうれしくなっちゃう。くわしく教えて！'] },
+    { name: 'かなしい', priority: 7, pattern: /悲し|かなし|つらい|落ち込|泣き|泣い|寂し|さみし|へこ/,
+      reply: ['そっか……それはつらいね。よかったら、何があったか聞かせて？', '話してくれてありがとう。無理しなくていいから、話せるところだけ教えて？'],
+      remember: 'さっき元気なさそうだったけど、少しは落ち着いた？' },
+    { name: 'イライラ', priority: 7, pattern: /イライラ|いらいら|ムカつ|むかつ|腹立|腹が立/,
+      reply: ['それはイライラするね！何があったの？', 'うんうん、全部吐き出しちゃっていいよ。'] },
+    { name: '不安', priority: 7, pattern: /緊張|不安|心配|怖い|こわい/,
+      reply: ['ドキドキするよね。何が一番気になってる？', '不安なときってあるよね。私でよければ話聞くよ。'] },
+    { name: 'おなかすいた', priority: 7, pattern: /お腹すいた|おなかすいた|お腹空いた|腹減|はらへ/,
+      reply: ['私もお腹すいてきた〜。何食べたい？', '何か食べよう！今なら何が食べたい気分？'] },
+
+    // ---------- 食べ物 ----------
+    { name: '好物', priority: 5,
+      pattern: /(ラーメン|カレー|寿司|すし|パスタ|ハンバーグ|焼肉|ピザ|うどん|そば|オムライス|唐揚げ|からあげ)/,
+      reply: ['{0}いいなあ！私も食べたくなってきた。', '{0}おいしいよね！どこのお店が好き？'] },
+    { name: 'スイーツ', priority: 5, pattern: /スイーツ|ケーキ|甘いもの|お菓子|チョコ|アイス|タルト|パフェ|プリン/,
+      reply: ['甘いもの大好き！私のいちおしは、いちごのタルト。{name}は何が好き？', 'いいね〜！最近食べておいしかったものある？'] },
+    { name: 'ごはん', priority: 4, pattern: /ご飯|ごはん|ランチ|昼食|夕飯|晩ごはん|朝ごはん|食べた|食べる/,
+      reply: ['何食べたの？', 'ごはんの話は大好き！今日のメニューは？'] },
+    { name: 'カフェ', priority: 5, pattern: /カフェ|コーヒー|紅茶|お茶|ラテ/,
+      reply: ['カフェいいよね！私、カフェめぐりが趣味なんだ。', '私はミルクティー派！{name}はコーヒー派？紅茶派？'] },
+
+    // ---------- 天気・季節 ----------
+    { name: '暑い', priority: 6, pattern: /暑い|あつい/,
+      reply: ['暑いね〜。水分ちゃんととってね！', '暑いとアイス食べたくならない？'] },
+    { name: '寒い', priority: 6, pattern: /寒い|さむい/,
+      reply: ['寒いよね！あったかくしてね。', '寒い日はあったかい飲み物が一番だよね。'] },
+    { name: '天気', priority: 5, pattern: /天気|雨|晴れ|雪|台風|曇|くもり/,
+      reply: ['天気で気分って変わるよね。{name}は雨の日、何して過ごす？', 'お出かけの予定とかある？'] },
+    { name: '桜・春', priority: 5, pattern: /桜|さくら|花見|春/,
+      reply: ['桜！私いちばん好きな花なの。お花見したことある？', '春っていいよね。新しいことが始まる感じがする。'] },
+
+    // ---------- 趣味 ----------
+    { name: 'ゲーム', priority: 5, pattern: /(ゲーム|マイクラ|マインクラフト|ポケモン|スプラ|Switch|スイッチ)/i,
+      reply: ['{0}するんだ！どんなところが楽しい？', '{0}いいね！最近ハマってるのはある？'],
+      remember: 'そういえば、{0}の話をしてたよね。最近も遊んでる？' },
+    { name: '音楽', priority: 5, pattern: /音楽|曲|歌|ライブ|カラオケ/,
+      reply: ['音楽いいね！最近よく聴いてる曲ある？', 'カラオケだと何を歌うの？'] },
+    { name: '映像', priority: 5, pattern: /(映画|ドラマ|アニメ|動画|YouTube|ユーチューブ)/i,
+      reply: ['{0}見るんだ！おすすめある？', '最近見た{0}でよかったのは？'] },
+    { name: '本', priority: 5, pattern: /(小説|漫画|マンガ|まんが|読書)/,
+      reply: ['{0}読むんだね！どんなジャンルが好き？', 'おすすめの{0}があったら教えて！'] },
+    { name: 'スポーツ', priority: 5, pattern: /(スポーツ|サッカー|野球|バスケ|テニス|バレー|ランニング|筋トレ|運動)/,
+      reply: ['{0}するんだ！すごい！', '{0}かあ。見るのとやるの、どっちが好き？'] },
+    { name: '動物', priority: 5, pattern: /(猫|ねこ|ネコ|犬|いぬ|イヌ|ペット|うさぎ|ハムスター)/,
+      reply: ['{0}かわいいよね！飼ってるの？', '{0}！私、動物の中ではねこがいちばん好き。'] },
+    { name: '旅行', priority: 5, pattern: /旅行|旅|観光|遠出/,
+      reply: ['旅行いいなあ！行ってみたい場所ある？', 'いままで行った中でよかったところは？'] },
+    { name: '料理', priority: 5, pattern: /料理|自炊|お菓子作り/,
+      reply: ['料理するんだ！得意なメニューは？', 'いいなあ、私も作ってみたい。何がおすすめ？'] },
+
+    // ---------- 毎日のこと ----------
+    { name: '学校', priority: 4, pattern: /学校|授業|大学|講義|クラス/,
+      reply: ['学校どう？楽しい？', '好きな授業とかある？'] },
+    { name: '課題', priority: 5, pattern: /課題|宿題|レポート|テスト|試験/,
+      reply: ['それは大変だね……！締め切りはいつ？', '私もレポート山積み〜。いっしょにがんばろ！'] },
+    { name: 'バイト・仕事', priority: 4, pattern: /バイト|アルバイト|仕事|会社|職場/,
+      reply: ['おつかれさま！どんなことしてるの？', '忙しい？無理しすぎないでね。'] },
+    { name: '予定', priority: 4, pattern: /週末|休日|休み|明日|あした|予定/,
+      reply: ['何か予定あるの？', '休みの日はどう過ごすのが好き？'] },
+    { name: '家族・友達', priority: 4,
+      pattern: /(お母さん|母|お父さん|父|お兄ちゃん|兄|お姉ちゃん|姉|弟|妹|家族|友達|友だち|彼氏|彼女|先生)/,
+      reply: ['{0}の話だね。{0}とはよく話すの？', '{0}とはどんな感じ？'],
+      remember: 'さっき{0}の話をしてたよね。もう少し聞いてもいい？' },
+
+    // ---------- 相手の話を拾う（ELIZAらしい部分） ----------
+    { name: '好き', priority: 4, pattern: /([^、。!?\s]{1,15}?)(?:が|は|も)(?:大好き|好き)/,
+      reply: ['{0}が好きなんだ！どんなところが好き？', '{0}いいよね！好きになったきっかけは？'],
+      remember: 'そういえば、{0}が好きって言ってたよね。最近も楽しんでる？' },
+    { name: '苦手', priority: 4, pattern: /([^、。!?\s]{1,15}?)(?:が|は|も)(?:苦手|嫌い|きらい)/,
+      reply: ['{0}が苦手なんだね。どうして苦手なの？', 'そっか、{0}はちょっと苦手なんだ。'],
+      remember: 'さっき{0}が苦手って言ってたけど、何かあったの？' },
+    { name: '行った', priority: 4, pattern: /([^、。!?\s]{1,15}?)に行(?:った|ってきた)/,
+      reply: ['{0}に行ったんだ！どうだった？', 'いいなあ、{0}！何が楽しかった？'],
+      remember: 'そういえば{0}に行ったって言ってたよね。また行きたい？' },
+    { name: '〜した', priority: 4, pattern: /([^、。!?\s]{1,15}?)を(見た|観た|買った|読んだ|作った|聴いた|聞いた)/,
+      reply: ['{0}を{1}んだ！どうだった？', 'へえ、{0}を{1}んだね。よかった？'] },
+    { name: '〜したい', priority: 3, pattern: /([^、。!?\s]{1,20}?)たい(?:な|なあ|です|んだ)?(?:[。!]|$)/,
+      reply: ['{0}たいんだね！いいと思う！', '{0}たいの？どうしてそう思ったの？'],
+      remember: 'そういえば、{0}たいって言ってたよね。できそう？' },
+    { name: '元気', priority: 3, pattern: /元気/,
+      reply: 'よかった！今日は何してたの？' },
+    { name: 'わたしの〇〇', priority: 2, pattern: /(?:私|わたし|僕|ぼく|俺|おれ)の([^、。!?\s]{1,10}?)(?:は|が|って|も)/,
+      reply: ['あなたの{0}のこと、もっと聞かせて？', '{0}のこと、どんな感じなの？'],
+      remember: 'さっき話してくれた{0}のこと、もう少し聞いてもいい？' },
+    { name: 'わたしは〇〇', priority: 2,
+      pattern: /(?:私|わたし|僕|ぼく|俺|おれ)(?:は|って)([^、。!?]{1,20}?)(?:です|だよ|なんだ|なの|だ)?(?:[。!]|$)/,
+      reply: ['そうなんだ、{0}なんだね。', '{0}なんだ！もっと聞かせて。'] },
+
+    // ---------- 相づち ----------
+    { name: '笑い', priority: 2, pattern: /笑|w{2,}|w$|草|はは|ふふ/,
+      reply: ['ふふっ', 'あはは！', 'なんか楽しくなってきた！'] },
+    { name: 'はい', priority: 2, pattern: /^(?:うん|はい|そう|そうだね|そうそう|ええ|もちろん)/,
+      reply: ['うんうん。それで？', 'そっかそっか。', 'なるほど〜！'] },
+    { name: 'いいえ', priority: 2, pattern: /^(?:いや|いいえ|ううん|違う|ちがう|別に|べつに)/,
+      reply: ['そっか、ちがったか〜。', 'あ、そうなんだ。じゃあどうなの？'] },
+    { name: 'へえ', priority: 2, pattern: /^(?:へえ|へー|ふーん|なるほど|そうなんだ|そっか)/,
+      reply: ['でしょ？ところで、最近なにかハマってることある？', 'うん！ほかに何か話したいことある？'] },
+    { name: '理由', priority: 1, pattern: /から|ので|だって|なぜなら/,
+      reply: ['なるほど、そういう理由なんだね。', 'そっか、それなら納得！'] },
+    { name: '質問', priority: 1, pattern: /\?|ですか$|ますか$|の$/,
+      reply: ['うーん、なんだろう……{name}はどう思う？', 'いい質問！私もちょっと考えてみるね。{name}はどうなの？', 'むずかしいなあ。もう少しくわしく教えて？'] },
   ],
 
   fallbacks: [
-    'なるほど。ほかに、大学生活で気になっていることはありますか？',
-    'たとえば授業、サークル、通学、就職……どのあたりが気になりますか？',
-    'それについては、ブースの先生に聞くと確実かもしれません。ほかに何かありますか？',
+    'へえ、そうなんだ！もっと聞かせて。',
+    'なるほど〜。それで、どうなったの？',
+    'うんうん。{name}はそれについてどう思ってるの？',
+    'そうなんだね。ところで、今日はどんな一日だった？',
+    'ふむふむ。最近なにか楽しいことあった？',
+    'そっか〜。ちなみに、好きな食べ物ってなに？',
+    'おもしろいね。週末は何して過ごすことが多い？',
   ],
 };
 </script>
@@ -159,8 +281,21 @@ class Eliza {
 
   // 会話を最初の状態に戻す
   reset() {
-    this.used = new Map();   // 規則ごとに「何回使ったか」（reply が配列のとき順番に使うため）
-    this.fallbackCount = 0;
+    this.vars = {};          // 覚えたこと（名前など）
+    this.memory = [];        // あとで持ち出す話題
+    this.lastReply = '';     // 同じ返事を続けないため
+  }
+
+  // 全角・半角のゆれをそろえる（？→?、ｗ→w など）
+  normalize(text) {
+    return text.normalize('NFKC').trim();
+  }
+
+  // 「私」→「あなた」のように、相手の言葉を自分目線に入れ替える（reflection）
+  reflect(text) {
+    const map = { '私': 'あなた', 'わたし': 'あなた', '僕': 'あなた', 'ぼく': 'あなた',
+                  '俺': 'あなた', 'おれ': 'あなた', 'あなた': '私', '君': '私', 'きみ': '私' };
+    return text.replace(/わたし|ぼく|おれ|あなた|きみ|私|僕|俺|君/g, w => map[w]);
   }
 
   // 入力文に当てはまる規則を探す。当てはまったものを優先度の高い順に返す
@@ -170,36 +305,65 @@ class Eliza {
       const m = rule.pattern.exec(text);
       if (m) hits.push({ rule, order, match: m });
     });
-    // 優先度が高い順。同じなら台本で先に書いた方
     hits.sort((a, b) => (b.rule.priority || 0) - (a.rule.priority || 0) || a.order - b.order);
     return hits;
   }
 
   // 入力文に対する返事を返す
-  respond(text) {
+  respond(input) {
+    const text = this.normalize(input);
     const hits = this.findMatches(text);
     if (hits.length === 0) return this.fallback();
 
     const { rule, match } = hits[0];
-    const reply = this.pick(rule, rule.reply);
-    // 括弧で取り出した部分（なければマッチ全体）を {0} に差し込む
-    const captured = (match[1] ?? match[0]).trim();
-    return reply.split('{0}').join(captured || 'それ');
+    // 丸括弧で取り出した部分を、自分目線に入れ替えて用意する
+    const groups = match.slice(1).map(g => g === undefined ? '' : this.reflect(g.trim()));
+    if (groups.length === 0) groups.push(match[0]);
+
+    // save があれば覚えておく（名前なら「さん」などを外す）
+    if (rule.save && match[1]) {
+      this.vars[rule.save] = match[1].trim().replace(/(?:さん|くん|ちゃん|様)$/, '');
+    }
+    // remember があれば、話題が途切れたとき用にとっておく
+    if (rule.remember) {
+      this.memory.push(this.fill(rule.remember, groups));
+      if (this.memory.length > 5) this.memory.shift();
+    }
+
+    const raw = typeof rule.reply === 'function' ? rule.reply(match, this.vars) : this.pick(rule.reply);
+    return this.say(this.fill(raw, groups));
   }
 
-  // reply が配列なら、使うたびに次の返事へ進む
-  pick(key, reply) {
+  // {0} {1} {name} を差し込む
+  fill(template, groups) {
+    return template.replace(/\{(\d+|name)\}/g, (_, key) => {
+      if (key === 'name') return this.vars.name ? this.vars.name + 'さん' : 'あなた';
+      return groups[Number(key)] || 'それ';
+    });
+  }
+
+  // 配列ならランダムに1つ選ぶ（直前と同じ返事はなるべく避ける）
+  pick(reply) {
     if (!Array.isArray(reply)) return reply;
-    const n = this.used.get(key) || 0;
-    this.used.set(key, n + 1);
-    return reply[n % reply.length];
+    const choices = reply.length > 1 ? reply.filter(r => r !== this.lastRaw) : reply;
+    const r = choices[Math.floor(Math.random() * choices.length)];
+    this.lastRaw = r;
+    return r;
   }
 
-  // どの規則にも当てはまらないときの返事
+  // どの規則にも当てはまらないとき：覚えている話題があればそれを持ち出す
   fallback() {
+    if (this.memory.length > 0 && Math.random() < 0.6) {
+      return this.say(this.memory.shift());
+    }
     const list = this.script.fallbacks;
-    if (!list || list.length === 0) return 'そうなんですね。';
-    return list[this.fallbackCount++ % list.length];
+    if (!list || list.length === 0) return this.say('そうなんだ。');
+    return this.say(this.fill(this.pick(list), []));
+  }
+
+  say(text) {
+    this.lastReply = text;
+    return text;
   }
 }
 </script>
@@ -212,6 +376,7 @@ const eliza = new Eliza(SCRIPT);
 const $log = document.getElementById('log');
 const $form = document.getElementById('form');
 const $input = document.getElementById('inp');
+let timer = null;
 
 document.title = SCRIPT.title;
 document.getElementById('title').textContent = SCRIPT.title;
@@ -223,25 +388,44 @@ function addMessage(who, text) {
   div.className = 'msg ' + who;
   const name = document.createElement('span');
   name.className = 'who';
-  name.textContent = who === 'me' ? 'あなた' : (SCRIPT.name || 'クララ');
+  name.textContent = who === 'me' ? 'あなた' : (SCRIPT.botName || 'クララ');
   div.append(name, text);            // textContent 相当なので HTML は解釈されない
   $log.appendChild(div);
   $log.scrollTop = $log.scrollHeight;
+  return div;
+}
+
+// 「入力中…」を出してから、少し待って返事する
+function botReply(text) {
+  const bubble = addMessage('bot', '');
+  const dots = document.createElement('span');
+  dots.className = 'dots';
+  dots.innerHTML = '<span></span><span></span><span></span>';
+  bubble.appendChild(dots);
+  const wait = 500 + Math.min(text.length * 25, 1200);
+  timer = setTimeout(() => {
+    dots.remove();
+    bubble.append(text);
+    $log.scrollTop = $log.scrollHeight;
+    timer = null;
+  }, wait);
 }
 
 function start() {
+  clearTimeout(timer);
   $log.innerHTML = '';
   eliza.reset();
-  addMessage('bot', SCRIPT.greeting);
+  const g = typeof SCRIPT.greeting === 'function' ? SCRIPT.greeting() : SCRIPT.greeting;
+  addMessage('bot', g);
 }
 
 $form.addEventListener('submit', e => {
   e.preventDefault();
   const text = $input.value.trim();
-  if (!text) return;
+  if (!text || timer) return;        // 返事を待っている間は送れない
   $input.value = '';
   addMessage('me', text);
-  addMessage('bot', eliza.respond(text));
+  botReply(eliza.respond(text));
 });
 
 document.getElementById('resetBtn').addEventListener('click', start);
